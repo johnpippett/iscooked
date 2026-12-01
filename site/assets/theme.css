@@ -467,6 +467,7 @@ code {
   border: 1.5px solid var(--ink);
   border-radius: 4px;
   background: var(--bg);
+  overflow: hidden;
 }
 .oneliner pre {
   flex: 1;
@@ -483,6 +484,7 @@ code {
   color: var(--accent);
 }
 .oneliner .copy-button {
+  flex-shrink: 0;
   border: 0;
   border-left: 1.5px solid var(--ink);
   border-radius: 0;
@@ -1703,7 +1705,9 @@ canvas.chrome-bezel {
   }
   .oneliner pre {
     font-size: 10.5px;
-    padding: 13px 12px;
+    padding: 12px;
+    white-space: pre-wrap;
+    overflow-wrap: break-word;
   }
   .oneliner .copy-button {
     min-width: 64px;
@@ -1778,7 +1782,7 @@ canvas.chrome-bezel {
   .command-box pre {
     font-size: 10.5px;
   }
-  .copy-button {
+  .command-box .copy-button {
     align-self: flex-end;
     min-height: 40px;
   }
