@@ -605,6 +605,20 @@ echo "Mock nvidia-smi"
 
 
 class TestSpecificBindExposure:
+    def test_ipv4_mapped_ipv6_hosts_classified_correctly(self):
+        mock_ss = (
+            "echo 'LISTEN 0 128 [::ffff:127.0.0.1]:11434 *:*'\n"
+            "echo 'LISTEN 0 128 [::ffff:0.0.0.0]:8000 *:*'\n"
+        )
+        result = source_and_run(
+            'check_network_exposure; echo "EXPOSED=${EXPOSED_CRITICAL_PORTS[*]:-}"',
+            mocks={"ss": mock_ss, "uname": "echo Linux"},
+        )
+        assert result.returncode == 0, result.stderr
+        assert "11434" in result.stdout_plain and "bound to localhost only" in result.stdout_plain
+        assert "8000" in result.stdout_plain and "listening on ALL interfaces" in result.stdout_plain
+        assert "EXPOSED=8000" in result.stdout_plain
+
     def test_specific_non_loopback_bind_is_not_localhost_safe(self):
         """A concrete LAN bind is network-reachable, not localhost-only."""
         mock_ss = '''
