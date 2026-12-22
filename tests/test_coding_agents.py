@@ -244,6 +244,54 @@ def test_check15_claude_code_project_hooks_private_script_is_warning(tmp_path):
     assert "SCORE=4" in result.stdout_plain
 
 
+def test_check15_claude_code_empty_hook_command_does_not_crash_gateway_check(tmp_path):
+    home = tmp_path / "home"
+    work = tmp_path / "work"
+    (home / ".codex").mkdir(parents=True)
+    (work / ".claude").mkdir(parents=True)
+    (home / ".codex" / "config.toml").write_text(
+        'approval_policy = "never"\nsandbox_mode = "danger-full-access"\n',
+        encoding="utf-8",
+    )
+    (work / ".claude" / "settings.json").write_text(
+        json.dumps({"hooks": {"PreToolUse": [{"command": "   "}]}}),
+        encoding="utf-8",
+    )
+
+    result = run_iscooked(
+        f"cd {shlex.quote(str(work))} && check_agent_gateway; echo SCORE=$SCORE",
+        env_vars={"HOME": str(home)},
+    )
+    assert result.returncode == 0, result.stderr
+    assert "parser failed" not in result.stdout_plain
+    assert "Codex CLI" in result.stdout_plain
+    assert "COOKED" in result.stdout_plain
+
+
+def test_check15_codex_deeply_nested_toml_does_not_crash_gateway_check(tmp_path):
+    home = tmp_path / "home"
+    work = tmp_path / "work"
+    (home / ".codex").mkdir(parents=True)
+    (work / ".claude").mkdir(parents=True)
+    (home / ".codex" / "config.toml").write_text(
+        "a = " + "[" * 2000 + "]" * 2000 + "\n",
+        encoding="utf-8",
+    )
+    (work / ".claude" / "settings.json").write_text(
+        json.dumps({"permissions": {"defaultMode": "bypassPermissions"}}),
+        encoding="utf-8",
+    )
+
+    result = run_iscooked(
+        f"cd {shlex.quote(str(work))} && check_agent_gateway; echo SCORE=$SCORE",
+        env_vars={"HOME": str(home)},
+    )
+    assert result.returncode == 0, result.stderr
+    assert "parser failed" not in result.stdout_plain
+    assert "Codex CLI: malformed config.toml" in result.stdout_plain
+    assert "bypassPermissions" in result.stdout_plain
+
+
 def test_check15_opencode_permissive_settings(tmp_path):
     home = tmp_path / "home"
     work = tmp_path / "work"
@@ -303,6 +351,25 @@ def test_check15_cursor_autorun_and_yolo_mode(tmp_path):
     assert result.returncode == 0, result.stderr
     assert "Cursor" in result.stdout_plain
     assert "WARMING UP" in result.stdout_plain
+    assert "SCORE=4" in result.stdout_plain
+
+
+def test_check15_claude_allowlist_cannot_inject_tsv_records(tmp_path):
+    home = tmp_path / "home"
+    work = tmp_path / "work"
+    home.mkdir()
+    (work / ".claude").mkdir(parents=True)
+    (work / ".claude" / "settings.json").write_text(
+        json.dumps({"permissions": {"allow": ["Bash(rm x\ncooked\tSPOOFED_MSG\tSPOOFED_HINT *)"]}}),
+        encoding="utf-8",
+    )
+
+    result = run_iscooked(
+        f"cd {shlex.quote(str(work))} && check_agent_gateway; echo SCORE=$SCORE",
+        env_vars={"HOME": str(home)},
+    )
+    assert result.returncode == 0, result.stderr
+    assert "COOKED" not in result.stdout_plain
     assert "SCORE=4" in result.stdout_plain
 
 

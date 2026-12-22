@@ -16,8 +16,8 @@
   // Check id → section of unknowns.html that explains incomplete results.
   const GUIDE = {
     "01": "network", "02": "network", "03": "files", "04": "docker",
-    "05": "runtime", "06": "runtime", "07": "firewall", "08": "network",
-    "09": "runtime", "10": "files", "11": "files", "12": "runtime",
+    "05": "files", "06": "runtime", "07": "firewall", "08": "network",
+    "09": "network", "10": "files", "11": "files", "12": "runtime",
     "13": "network", "14": "configuration", "15": "configuration", "16": "runtime", "17": "runtime",
   };
 
@@ -98,21 +98,35 @@
         status,
         message: f.message,
         remediation: typeof f.remediation === "string" ? f.remediation : "",
-        points: Number(f.points) || 0,
+        points: typeof f.points === "number" && Number.isFinite(f.points) && f.points >= 0 ? f.points : 0,
         order: index,
       };
     });
-    const counts = Object.fromEntries(STATUSES.map((s) => [s, 0]));
-    findings.forEach((f) => counts[f.status]++);
+    const visibleCounts = Object.fromEntries(STATUSES.map((s) => [s, 0]));
+    findings.forEach((f) => visibleCounts[f.status]++);
+    const reportedCounts = data.summary?.counts;
+    const hasValidCounts =
+      reportedCounts &&
+      typeof reportedCounts === "object" &&
+      STATUSES.every(
+        (s) =>
+          typeof reportedCounts[s] === "number" &&
+          Number.isInteger(reportedCounts[s]) &&
+          reportedCounts[s] >= 0,
+      );
+    const counts = hasValidCounts
+      ? Object.fromEntries(STATUSES.map((s) => [s, reportedCounts[s]]))
+      : visibleCounts;
     const raw = findings.reduce((sum, f) => sum + f.points, 0);
-    const reportedRaw = Number(data.summary?.score?.raw_value);
+    const rawValue = data.summary?.score?.raw_value;
     return {
       version: String(data.scanner.version ?? "unknown"),
       platform: String(data.platform ?? "unknown"),
       completed: data.completed !== false,
       coverage: data.coverage || {},
       counts,
-      raw: Number.isFinite(reportedRaw) ? reportedRaw : raw,
+      visibleCounts,
+      raw: typeof rawValue === "number" && Number.isFinite(rawValue) && rawValue >= 0 ? rawValue : raw,
       findings,
     };
   }
@@ -164,7 +178,7 @@
   }
 
   function renderFilters(report) {
-    const buttons = [["all", "All", report.findings.length], ...STATUSES.map((s) => [s, LABEL[s], report.counts[s]])];
+    const buttons = [["all", "All", report.findings.length], ...STATUSES.map((s) => [s, LABEL[s], report.visibleCounts[s]])];
     $("#r-filters").replaceChildren(
       ...buttons.map(([key, label, n]) => {
         const button = el("button", { type: "button", "aria-pressed": String(state.filter === key) });
@@ -213,7 +227,7 @@
             { class: "finding-list" },
             ...g.items.map((f) => {
               const message = el("span", { class: "finding-message" }, f.message);
-              if ((f.status === "unknown" || f.status === "skipped") && GUIDE[f.id]) {
+              if ((f.status === "unknown" || f.status === "skipped") && Object.hasOwn(GUIDE, f.id)) {
                 message.append(el("a", { href: `./unknowns.html#${GUIDE[f.id]}` }, "Next step ↗"));
               }
               if (f.remediation) {
@@ -277,9 +291,20 @@
   }
 
   function loadText(text, { example = false } = {}) {
+    let data = text;
+    if (typeof text === "string") {
+      try {
+        data = JSON.parse(text);
+      } catch {
+        showError(
+          "This file is not valid JSON. Save the report with bash iscooked.com --json > cooked.json and keep only the JSON output.",
+        );
+        return;
+      }
+    }
     try {
-      const data = typeof text === "string" ? JSON.parse(text) : text;
-      state.report = normalize(data);
+      const normalized = normalize(data);
+      state.report = normalized;
       state.example = example;
       state.filter = "all";
       showError("");
@@ -292,7 +317,7 @@
       showError(
         error.userFacing
           ? error.message
-          : "This file is not valid JSON. Save the report with bash iscooked.com --json > cooked.json and keep only the JSON output.",
+          : "This report could not be rendered. Check the report fields and try again.",
       );
     }
   }

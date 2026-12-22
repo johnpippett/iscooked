@@ -471,15 +471,36 @@ get_listen_host() {
     printf '%s\n' "$host"
 }
 
-is_all_interface_host() {
+normalize_listen_host() {
     local host="${1#[}"
     host="${host%]}"
+    if [[ "$host" == *:* ]] && command_exists python3; then
+        local mapped
+        if mapped=$(python3 -I -B -S -c 'import ipaddress, sys
+try:
+    addr = ipaddress.ip_address(sys.argv[1])
+    print(addr.ipv4_mapped if addr.version == 6 and addr.ipv4_mapped else addr)
+except ValueError:
+    print(sys.argv[1])' "$host" 2>/dev/null); then
+            host="$mapped"
+        fi
+    else
+        case "$host" in
+            ::[fF][fF][fF][fF]:*.*) host="${host#::[fF][fF][fF][fF]:}" ;;
+        esac
+    fi
+    printf '%s\n' "$host"
+}
+
+is_all_interface_host() {
+    local host
+    host=$(normalize_listen_host "$1")
     [[ "$host" == "0.0.0.0" || "$host" == "*" || "$host" == "::" ]]
 }
 
 is_loopback_host() {
-    local host="${1#[}"
-    host="${host%]}"
+    local host
+    host=$(normalize_listen_host "$1")
     [[ "$host" == "localhost" || "$host" == 127.* || "$host" == "::1" ]]
 }
 
@@ -747,8 +768,8 @@ check_api_auth() {
                     *'"vllm"'*|*'/vllm '*) identity="vLLM" ;;
                 esac
             fi
-            target="$host"
-            case "$host" in
+            target=$(normalize_listen_host "$host")
+            case "$target" in
                 '0.0.0.0'|'*') target="127.0.0.1" ;;
                 '::') target="::1" ;;
             esac
@@ -856,7 +877,7 @@ ${brew_prefix}/var/ollama/models"
 
             # Check if world-writable
             local world_writable_count
-            if ! world_writable_count=$(find "$dir" -maxdepth 2 -perm -o+w 2>/dev/null | wc -l); then
+            if ! world_writable_count=$(find "$dir" -maxdepth 2 ! -type l -perm -o+w 2>/dev/null | wc -l); then
                 result_unknown "Model directory ${dir} world-write inspection incomplete" "Inspect directory permissions with ls -ld \"${dir}\"; see https://iscooked.com/unknowns#files"
             elif [[ "$world_writable_count" -gt 0 ]]; then
                 result_cooked "Files in ${dir} are world-writable!" "Remove world-write access: chmod -R o-w \"${dir}\""
@@ -930,7 +951,7 @@ except (ValueError, TypeError):
         result_unknown "Docker container inventory UNKNOWN (inspection incomplete)"
         return
     fi
-    ai_containers=$(printf '%s\n' "$inventory" | grep -iE 'ollama|llama|text-gen|webui|comfy|vllm|localai|stable|diffusion|lmstudio|open-webui|litellm' || true)
+    ai_containers=$(printf '%s\n' "$inventory" | grep -iE 'ollama|llama|text-gen|webui|comfy|vllm|localai|stable[-_]?diffusion|diffusion|lmstudio|open-webui|litellm' || true)
 
     if [[ -z "$ai_containers" ]]; then
         result_skip "No AI-related containers running"
@@ -1001,7 +1022,7 @@ except (ValueError, TypeError):
                 esac
             elif [[ "$source" == */docker.sock || "$destination" == */docker.sock || "$source" == *docker*.sock || "$destination" == *docker*.sock || ( "$daemon_endpoint" == unix://* && "$source" == "${daemon_endpoint#unix://}" ) ]]; then
                 local socket_note="effective daemon access could not be verified"
-                if [[ "$source" == *proxy* || "$destination" == *proxy* ]]; then
+                if [[ "$source" == *proxy* ]]; then
                     socket_note+="; possible socket proxy, restrictions unverified"
                 elif [[ "$daemon_endpoint" == "unix://${source}" && "$daemon_mode" == rootless ]]; then
                     socket_note+="; rootless daemon confirmed by security options"
@@ -1013,14 +1034,14 @@ except (ValueError, TypeError):
                 if [[ "$rw" == false ]]; then
                     socket_note+="; read-only mount does not restrict Docker API operations"
                 fi
-                if [[ "$daemon_endpoint" == "unix://${source}" && "$daemon_mode" == rootful && ( -z "$configured_user" || "$configured_user" == 0 || "$configured_user" == root ) && ( -z "$userns_mode" || "$userns_mode" == host ) && "$source" != *proxy* && "$destination" != *proxy* ]]; then
+                if [[ "$daemon_endpoint" == "unix://${source}" && "$daemon_mode" == rootful && ( -z "$configured_user" || "$configured_user" == 0 || "$configured_user" == root ) && ( -z "$userns_mode" || "$userns_mode" == host ) && "$source" != *proxy* ]]; then
                     finding_level=4
                     finding_message="Container '${cname}' mounts a rootful Docker daemon socket '${source}' at '${destination}' as root without user namespace isolation; daemon control risk (socket mount mode does not restrict API operations)"
                 else
                     finding_level=3
                     finding_message="Container '${cname}' has a Docker socket mount '${source}' at '${destination}'; ${socket_note}"
                 fi
-            elif [[ "$source" == /etc || "$source" == /etc/* || "$source" == /root || "$source" == /root/* || "$source" == /home/*/* || "$source" =~ ^/home/[^/]+$ ]]; then
+            elif [[ "$source" == /etc || "$source" == /etc/* || "$source" == /root || "$source" == /root/* || "$source" == /home || "$source" == /home/* ]]; then
                 finding_level=2
                 finding_message="Container '${cname}' has sensitive host paths mounted ('${source}')"
             fi
@@ -1209,7 +1230,9 @@ for line in listeners.splitlines():
 def metadata(ip, port):
     # Wildcards probe the corresponding loopback family. Other destinations must
     # be literal addresses obtained from the local listening-socket inventory.
-    target = ipaddress.ip_address('::1' if ip.version == 6 else '127.0.0.1') if ip.is_unspecified else ip
+    mapped = ip.ipv4_mapped if ip.version == 6 else None
+    effective = mapped or ip
+    target = ipaddress.ip_address('::1' if effective.version == 6 else '127.0.0.1') if effective.is_unspecified else effective
     host = '[' + str(target) + ']' if target.version == 6 else str(target)
     url = 'http://' + host + ':' + str(port) + '/json/version'
     try:
@@ -1294,7 +1317,8 @@ check_gpu_exposure() {
                 nvidia_listener_state="ok"
                 nvidia_listen=$(printf '%s\n' "$nvidia_socket_output" | grep -iE "nvidia|nv-host" | grep -vi "nvidia-settings" || true)
             fi
-        elif command_exists netstat; then
+        fi
+        if [[ "$nvidia_listener_state" != "ok" ]] && command_exists netstat; then
             nvidia_listener_state="error"
             if [[ "$OS_TYPE" == "macos" ]]; then
                 if nvidia_socket_output=$(netstat -an -ptcp 2>/dev/null); then
@@ -1307,6 +1331,24 @@ check_gpu_exposure() {
                     nvidia_listen=$(printf '%s\n' "$nvidia_socket_output" | grep -iE "nvidia|nv-host" | grep -vi "nvidia-settings" || true)
                 fi
             fi
+        fi
+
+        if [[ -n "$nvidia_listen" ]]; then
+            local exposed_nvidia="" nv_line nv_local nv_host
+            while IFS= read -r nv_line; do
+                [[ -n "$nv_line" ]] || continue
+                nv_local=$(printf '%s\n' "$nv_line" | awk '{print $4}')
+                if [[ "$OS_TYPE" == "macos" ]]; then
+                    nv_host="${nv_local%.*}"
+                else
+                    nv_host="${nv_local%:*}"
+                fi
+                if [[ -n "$nv_host" && "$nv_host" != "$nv_local" ]] && is_loopback_host "$nv_host"; then
+                    continue
+                fi
+                exposed_nvidia="${exposed_nvidia}${nv_line}"$'\n'
+            done <<< "$nvidia_listen"
+            nvidia_listen="$exposed_nvidia"
         fi
 
         if [[ "$nvidia_listener_state" == "error" ]]; then
@@ -1326,7 +1368,7 @@ check_gpu_exposure() {
                 result_unknown "/dev/nvidia0 permission inspection failed" "Run ls -ld /dev/nvidia0; see https://iscooked.com/unknowns#files"
             elif [[ ! "$nv_perms" =~ ^[0-7]+$ ]]; then
                 result_unknown "/dev/nvidia0 returned an invalid permission value" "Run ls -ld /dev/nvidia0; see https://iscooked.com/unknowns#files"
-            elif [[ "${nv_perms: -1}" -ge 6 ]]; then
+            elif (( (8#$nv_perms & 6) != 0 )); then
                 result_warming "/dev/nvidia0 is accessible to all users (mode ${nv_perms})" "Restrict /dev/nvidia0 to the video/render group (chmod 660)"
             else
                 result_safe "/dev/nvidia0 has restrictive permissions (mode ${nv_perms})"
@@ -1343,8 +1385,10 @@ check_gpu_exposure() {
                 result_unknown "/dev/dri/renderD128 permission inspection failed" "Run ls -ld /dev/dri/renderD128; see https://iscooked.com/unknowns#files"
             elif [[ ! "$render_perms" =~ ^[0-7]+$ ]]; then
                 result_unknown "/dev/dri/renderD128 returned an invalid permission value" "Run ls -ld /dev/dri/renderD128; see https://iscooked.com/unknowns#files"
-            elif [[ "${render_perms: -1}" -ge 6 ]]; then
+            elif (( (8#$render_perms & 6) != 0 )); then
                 result_warming "/dev/dri/renderD128 is world-accessible (mode ${render_perms})" "Restrict /dev/dri/renderD128 to the render group (chmod 660)"
+            else
+                result_safe "/dev/dri/renderD128 has restrictive permissions (mode ${render_perms})"
             fi
         fi
     fi
@@ -1551,7 +1595,8 @@ def parse_toml(raw_bytes):
 
 
 def emit(level, message, hint=''):
-    print(level + '\t' + message + '\t' + hint)
+    clean = lambda v: re.sub(r'[\t\r\n]+', ' ', str(v))
+    print('\t'.join((clean(level), clean(message), clean(hint))))
 
 
 def traversable(parents, gid=None):
@@ -1721,8 +1766,15 @@ def inspect_server(server, label):
     for url_key in ('url', 'serverUrl', 'httpUrl'):
         url_val = server.get(url_key)
         if isinstance(url_val, str) and url_val.strip().lower().startswith('http://'):
-            parsed = urllib.parse.urlsplit(url_val.strip())
-            if not is_loopback_url_host(parsed.hostname or ''):
+            try:
+                parsed = urllib.parse.urlsplit(url_val.strip())
+                host = parsed.hostname or ''
+            except ValueError:
+                emit('unknown', label + ': malformed MCP server URL',
+                     'Fix the MCP server URL syntax; see https://iscooked.com/unknowns#configuration')
+                emitted = True
+                continue
+            if not is_loopback_url_host(host):
                 emit('cooked', label + ': remote MCP server uses unencrypted plain http:// URL',
                      'Switch remote MCP endpoint URL to https://')
                 emitted = True
@@ -1992,7 +2044,8 @@ any_found = False
 
 
 def emit(level, message, hint=''):
-    print(level + '\t' + message + '\t' + hint)
+    clean = lambda v: re.sub(r'[\t\r\n]+', ' ', str(v))
+    print('\t'.join((clean(level), clean(message), clean(hint))))
 
 
 def strip_jsonc(text):
@@ -2167,7 +2220,9 @@ def check_openclaw():
             host = gateway.get('customBindHost')
             if not isinstance(host, str):
                 raise ValueError()
-            exposed = not ipaddress.IPv4Address(host).is_loopback
+            addr = ipaddress.ip_address(host)
+            mapped = addr.ipv4_mapped if addr.version == 6 else None
+            exposed = not (mapped or addr).is_loopback
         if bind in ('auto', 'tailnet') and auth_mode == 'none':
             emit('unknown', 'OpenClaw: bind requires runtime resolution; exposure with disabled auth cannot be determined',
                  'Bind gateway to loopback or enable token/password auth; see https://iscooked.com/unknowns#configuration')
@@ -2222,9 +2277,13 @@ def check_openclaw():
         capability = capability and not matches(deny)
         permissive_exec = exec_mode == 'full' or (exec_mode is None and security == 'full' and ask == 'off')
         host_exec = host == 'gateway' or (host in (None, 'auto') and sandbox_mode == 'off')
-        if open_ingress and capability and permissive_exec and host_exec and sandbox_mode == 'off':
-            emit('cooked', 'OpenClaw: open DM ingress combines with configured unrestricted host exec and disabled sandbox; host approvals and runtime enforcement remain unverified',
-                 'Enable sandbox mode, restrict DM allowFrom/dmPolicy, and require exec approvals')
+        if open_ingress and capability and permissive_exec and host_exec:
+            if sandbox_mode == 'off':
+                emit('cooked', 'OpenClaw: open DM ingress combines with configured unrestricted host exec and disabled sandbox; host approvals and runtime enforcement remain unverified',
+                     'Enable sandbox mode, restrict DM allowFrom/dmPolicy, and require exec approvals')
+            else:
+                emit('cooked', 'OpenClaw: open DM ingress combines with configured unrestricted host exec on the gateway host; host approvals and runtime enforcement remain unverified',
+                     'Run exec in a sandbox, restrict DM allowFrom/dmPolicy, and require exec approvals')
             oc_emitted = True
         elif permissive_exec or sandbox_mode == 'off':
             emit('warming', 'OpenClaw: explicit permissive exec or disabled sandbox setting; review request access and host approval policy',
@@ -2328,9 +2387,11 @@ def check_claude_code():
             writable_script = False
             for cmd in hook_cmds:
                 try:
-                    exe = shlex.split(cmd)[0]
+                    parts = shlex.split(cmd)
+                    exe = parts[0] if parts else ''
                 except ValueError:
-                    exe = cmd.split()[0] if cmd.split() else ''
+                    parts = cmd.split()
+                    exe = parts[0] if parts else ''
                 if not exe:
                     continue
                 candidate = Path(os.path.expanduser(exe))
@@ -2416,7 +2477,7 @@ def check_codex():
         data = parse_toml(raw)
         if not isinstance(data, dict):
             raise ValueError()
-    except (ValueError, UnicodeDecodeError):
+    except (ValueError, UnicodeDecodeError, RecursionError):
         emit('unknown', 'Codex CLI: malformed config.toml',
              f'Validate TOML syntax in "{path}"; see https://iscooked.com/unknowns#configuration')
         return
@@ -2587,7 +2648,7 @@ check_firewall() {
     # A missing host firewall matters most when an AI service is reachable
     # beyond localhost. Backend states are gathered first, then reported as one
     # result whose severity follows that exposure.
-    local has_firewall=false ufw_failed=false
+    local has_firewall=false ufw_failed=false firewalld_failed=false iptables_failed=false nft_failed=false
     local inactive=() failed=()
 
     if [[ "$OS_TYPE" == macos ]]; then
@@ -2658,6 +2719,7 @@ check_firewall() {
                     inactive+=("firewalld is installed but INACTIVE")
                 else
                     failed+=("firewalld status inspection failed (exit ${firewalld_rc})")
+                    firewalld_failed=true
                 fi
             fi
         fi
@@ -2676,6 +2738,7 @@ check_firewall() {
                 fi
             else
                 failed+=("iptables ruleset inspection failed")
+                iptables_failed=true
             fi
         fi
 
@@ -2697,6 +2760,7 @@ check_firewall() {
                 fi
             else
                 failed+=("nftables ruleset inspection failed")
+                nft_failed=true
             fi
         fi
     fi
@@ -2715,13 +2779,13 @@ check_firewall() {
             return
         fi
         if command_exists systemctl; then
-            if systemctl is-active --quiet firewalld 2>/dev/null; then
+            if [[ "$firewalld_failed" == "true" ]] && systemctl is-active --quiet firewalld 2>/dev/null; then
                 result_safe "firewalld service is active"
                 return
-            elif systemctl is-active --quiet nftables 2>/dev/null; then
+            elif [[ "$nft_failed" == "true" ]] && systemctl is-active --quiet nftables 2>/dev/null; then
                 result_safe "nftables service is active"
                 return
-            elif systemctl is-active --quiet iptables 2>/dev/null; then
+            elif [[ "$iptables_failed" == "true" ]] && systemctl is-active --quiet iptables 2>/dev/null; then
                 result_safe "iptables service is active"
                 return
             fi
@@ -3802,18 +3866,20 @@ print(json.dumps({
 print_diff_text() {
     [[ -n "$DIFF_JSON" ]] || return 0
     local tag body
-    echo -e "  ${WHITE}${BOLD}DIFF VS PREVIOUS SCAN${RESET}"
+    printf '  %b%bDIFF VS PREVIOUS SCAN%b\n' "${WHITE}" "${BOLD}" "${RESET}"
     while IFS=$'\t' read -r tag body; do
         case "$tag" in
-            score) echo -e "  ${DIM}${body}${RESET}" ;;
-            resolved_hdr) echo -e "  ${GREEN}${BOLD}${body}${RESET}" ;;
-            resolved) echo -e "    ${GREEN}- ${body}${RESET}" ;;
-            new_hdr) echo -e "  ${RED}${BOLD}${body}${RESET}" ;;
-            new) echo -e "    ${RED}+ ${body}${RESET}" ;;
-            none) echo -e "    ${DIM}${body}${RESET}" ;;
+            score) printf '  %b%s%b\n' "${DIM}" "$body" "${RESET}" ;;
+            resolved_hdr) printf '  %b%b%s%b\n' "${GREEN}" "${BOLD}" "$body" "${RESET}" ;;
+            resolved) printf '    %b- %s%b\n' "${GREEN}" "$body" "${RESET}" ;;
+            new_hdr) printf '  %b%b%s%b\n' "${RED}" "${BOLD}" "$body" "${RESET}" ;;
+            new) printf '    %b+ %s%b\n' "${RED}" "$body" "${RESET}" ;;
+            none) printf '    %b%s%b\n' "${DIM}" "$body" "${RESET}" ;;
         esac
     done < <(printf '%s' "$DIFF_JSON" | python3 -I -B -S -c '
-import json, sys
+import json, re, sys
+def clean(v):
+    return re.sub(r"[\t\r\n]+", " ", str(v))
 d = json.load(sys.stdin)
 prev_s = d["previous_score"]
 curr_s = d["current_score"]
@@ -3825,18 +3891,18 @@ print(f"score\tScore change: {sign}{delta} points ({prev_s}% -> {curr_s}%)")
 print(f"resolved_hdr\tResolved ({res_count}):")
 if d["resolved"]:
     for item in d["resolved"]:
-        cid = item["check"]["id"]
-        st = item["status"]
-        msg = item["message"]
+        cid = clean(item["check"]["id"])
+        st = clean(item["status"])
+        msg = clean(item["message"])
         print(f"resolved\t[{cid}] {st}: {msg}")
 else:
     print("none\t(none)")
 print(f"new_hdr\tNew ({new_count}):")
 if d["new"]:
     for item in d["new"]:
-        cid = item["check"]["id"]
-        st = item["status"]
-        msg = item["message"]
+        cid = clean(item["check"]["id"])
+        st = clean(item["status"])
+        msg = clean(item["message"])
         print(f"new\t[{cid}] {st}: {msg}")
 else:
     print("none\t(none)")

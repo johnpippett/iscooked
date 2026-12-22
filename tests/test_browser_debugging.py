@@ -61,7 +61,12 @@ def test_separate_argument_and_netstat_ipv6():
     r=check(args='--remote-debugging-port 9333',host='::',netstat=True)
     assert 'SCORE=10' in r.stdout_plain
 
-@pytest.mark.parametrize('bind,url', [('[::]', 'http://[::1]:9333/json/version'), ('0.0.0.0', 'http://127.0.0.1:9333/json/version'), ('[::1]', 'http://[::1]:9333/json/version')])
+@pytest.mark.parametrize('bind,url', [
+    ('[::]', 'http://[::1]:9333/json/version'),
+    ('0.0.0.0', 'http://127.0.0.1:9333/json/version'),
+    ('[::1]', 'http://[::1]:9333/json/version'),
+    ('[::ffff:0.0.0.0]', 'http://127.0.0.1:9333/json/version'),
+])
 def test_probe_is_bounded_literal_and_config_free(bind, url):
     curl = '''
 test "$1" = -q || exit 8
