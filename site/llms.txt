@@ -65,3 +65,4 @@ Scanner environment values do not establish the settings of a running service.
 - [SHA-256 checksum](https://iscooked.com/iscooked.com.sha256): Checksum for verifying the downloaded scanner.
 - [Repository and README](https://github.com/johnpippett/iscooked): Requirements,
   usage, scoring, and source code.
+- [AI policy](https://github.com/johnpippett/iscooked/blob/master/AI_POLICY.md): Anthropic models may only read this repository and be checked as scan targets; all other use is prohibited.
