@@ -148,3 +148,67 @@ def test_config_without_servers_passes(tmp_path):
     assert 'no MCP servers configured' in out
     assert 'UNKNOWN' not in out
     assert 'SCORE=0' in out
+
+
+def test_symlinked_home_still_flags_home_and_sensitive_grants(tmp_path):
+    real_home = tmp_path / 'real_home'
+    real_home.mkdir()
+    real_home.chmod(0o755)
+    link_home = tmp_path / 'link_home'
+    link_home.symlink_to(real_home)
+    work = real_home / 'work'
+    work.mkdir()
+    (work / '.mcp.json').write_text(json.dumps({
+        'mcpServers': {
+            'home': {'command': 'mcp-server-filesystem', 'args': [str(link_home)]},
+            'ssh': {'command': 'mcp-server-filesystem', 'args': [str(link_home / '.ssh')]},
+        }
+    }))
+    (work / '.mcp.json').chmod(0o600)
+    source = SCRIPT.read_text().replace('main "$@"', '')
+    proc = subprocess.run(['/bin/bash', '-s'],
+                          input=source + '\ncheck_mcp_config\nprintf "SCORE=%s\\n" "$SCORE"\n',
+                          cwd=work, env={**os.environ, 'HOME': str(link_home)},
+                          capture_output=True, text=True)
+    assert proc.returncode == 0, proc.stderr
+    assert 'entire home directory' in proc.stdout
+    assert 'sensitive directory' in proc.stdout
+    assert 'SCORE=8' in proc.stdout
+
+
+def test_npx_package_flag_filesystem_grant_is_checked(tmp_path):
+    config = {
+        'mcpServers': {
+            'fs': {
+                'command': 'npx',
+                'args': ['-y', '--package=@modelcontextprotocol/server-filesystem@0.6.2', 'mcp-server-filesystem', '/'],
+            }
+        }
+    }
+    out = run_check(tmp_path, config)
+    assert 'filesystem root' in out
+    assert 'relative filesystem grant' not in out
+    assert 'SCORE=4' in out
+
+
+def test_version_pinned_npx_shell_server_is_flagged(tmp_path):
+    config = {
+        'mcpServers': {
+            'sh': {'command': 'npx', 'args': ['-y', 'mcp-server-shell@1.0.0']}
+        }
+    }
+    out = run_check(tmp_path, config)
+    assert 'known shell server' in out
+    assert 'SCORE=4' in out
+
+
+def test_has_credentials_handles_bearer_placeholder_and_wrapped_secret(tmp_path):
+    placeholder = {'mcpServers': {'a': {'headers': {'Authorization': 'Bearer ${API_TOKEN}'}}}}
+    out_ok = run_check(tmp_path, placeholder)
+    assert 'hardcoded credential' not in out_ok
+    assert 'SCORE=0' in out_ok
+
+    wrapped = {'mcpServers': {'a': {'env': {'API_KEY': '${A}sk-real-secret-value${B}'}}}}
+    out_bad = run_check(tmp_path, wrapped)
+    assert 'hardcoded credential' in out_bad
+    assert 'SCORE=4' in out_bad
