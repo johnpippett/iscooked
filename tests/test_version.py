@@ -8,7 +8,10 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def fixture_repo(tmp_path):
-    for name in ('VERSION', 'iscooked', 'site/iscooked.com', 'site/index.html', 'README.md'):
+    for name in (
+        'VERSION', 'iscooked', 'site/iscooked.com', 'site/iscooked.com.sha256',
+        'site/index.html', 'site/assets/report.js', 'README.md',
+    ):
         target = tmp_path / name
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ROOT / name, target)
@@ -26,11 +29,15 @@ def test_current_release_is_synchronized():
 
 
 def test_bump_updates_every_surface_and_is_idempotent(tmp_path):
+    import hashlib
     root = fixture_repo(tmp_path)
     assert run_sync(root, '1.2.3').returncode == 0
     assert (root / 'VERSION').read_text() == '1.2.3\n'
     assert 'VERSION="1.2.3"' in (root / 'iscooked').read_text()
     assert (root / 'iscooked').read_bytes() == (root / 'site/iscooked.com').read_bytes()
+    expected_sha = hashlib.sha256((root / 'site/iscooked.com').read_bytes()).hexdigest()
+    assert (root / 'site/iscooked.com.sha256').read_text() == f'{expected_sha}  iscooked.com\n'
+    assert 'scanner: { name: "iscooked", version: "1.2.3" }' in (root / 'site/assets/report.js').read_text()
     html = (root / 'site/index.html').read_text()
     assert '<span>v1.2.3</span>' in html
     assert 'Scanner v1.2.3</span>' in html

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Stamp release metadata from VERSION; downloaded scanners stay standalone."""
 import argparse
+import hashlib
 from pathlib import Path
 import re
 import sys
@@ -44,6 +45,12 @@ def main():
         changes['README.md'] = replace_one(
             (root / 'README.md').read_text(), r'(img.shields.io/badge/version-)[0-9.]+(-blue)',
             rf'\g<1>{version}\g<2>', 'README badge')
+        digest = hashlib.sha256(changes['site/iscooked.com'].encode('utf-8')).hexdigest()
+        changes['site/iscooked.com.sha256'] = f'{digest}  iscooked.com\n'
+        changes['site/assets/report.js'] = replace_one(
+            (root / 'site/assets/report.js').read_text(),
+            r'(scanner: \{ name: "iscooked", version: ")[0-9.]+(" \})',
+            rf'\g<1>{version}\g<2>', 'report example')
         # Validate every surface before writing any of them.
         stale = [name for name, body in changes.items()
                  if not (root / name).exists() or (root / name).read_text() != body]
