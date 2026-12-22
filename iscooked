@@ -1721,8 +1721,15 @@ def inspect_server(server, label):
     for url_key in ('url', 'serverUrl', 'httpUrl'):
         url_val = server.get(url_key)
         if isinstance(url_val, str) and url_val.strip().lower().startswith('http://'):
-            parsed = urllib.parse.urlsplit(url_val.strip())
-            if not is_loopback_url_host(parsed.hostname or ''):
+            try:
+                parsed = urllib.parse.urlsplit(url_val.strip())
+                host = parsed.hostname or ''
+            except ValueError:
+                emit('unknown', label + ': malformed MCP server URL',
+                     'Fix the MCP server URL syntax; see https://iscooked.com/unknowns#configuration')
+                emitted = True
+                continue
+            if not is_loopback_url_host(host):
                 emit('cooked', label + ': remote MCP server uses unencrypted plain http:// URL',
                      'Switch remote MCP endpoint URL to https://')
                 emitted = True
