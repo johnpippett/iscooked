@@ -3011,8 +3011,12 @@ $HOME/dev
             local env_files="" env_file_count=0
             if [[ "$dir" == "/opt" || "$dir" == "/srv" ]]; then
                 [[ -r "$dir" && -x "$dir" ]] || continue
-                if ! env_files=$(find "$dir" -maxdepth 3 \( -type d ! -readable -prune \) -o -type f \( -name ".env" -o -name ".env.local" -o -name "*.env" \) -print 2>/dev/null | awk 'NR <= 21 { print }'); then
-                    continue
+                if [[ "$OS_TYPE" == "linux" ]]; then
+                    if ! env_files=$(find "$dir" -maxdepth 3 \( -type d ! -readable -prune \) -o -type f \( -name ".env" -o -name ".env.local" -o -name "*.env" \) -print 2>/dev/null | awk 'NR <= 21 { print }'); then
+                        continue
+                    fi
+                else
+                    env_files=$( (find "$dir" -maxdepth 3 -type f \( -name ".env" -o -name ".env.local" -o -name "*.env" \) -print 2>/dev/null || true) | awk 'NR <= 21 { print }' )
                 fi
             elif ! env_files=$(find "$dir" -maxdepth 3 -type f \( -name ".env" -o -name ".env.local" -o -name "*.env" \) -print 2>/dev/null | awk 'NR <= 21 { print }'); then
                 result_unknown "Sensitive file search incomplete in ${dir}" "Inspect permissions under ${dir}; see https://iscooked.com/unknowns#files"
@@ -3288,10 +3292,14 @@ def inspect(command):
         if name == '--no-trust-remote-code':
             settings.append(False if not sep else None)
         elif name == '--trust-remote-code':
+            bool_values = {'true': True, '1': True, 'yes': True, 'on': True,
+                           'false': False, '0': False, 'no': False, 'off': False}
             if not sep:
-                value = tokens[i + 1] if i + 1 < len(tokens) and not tokens[i + 1].startswith('--') else 'true'
-            settings.append({'true': True, '1': True, 'yes': True, 'on': True,
-                             'false': False, '0': False, 'no': False, 'off': False}.get(value.lower()))
+                if i + 1 < len(tokens) and tokens[i + 1].lower() in bool_values:
+                    value = tokens[i + 1]
+                else:
+                    value = 'true'
+            settings.append(bool_values.get(value.lower()))
         elif name == '--code-revision':
             if not sep:
                 value = tokens[i + 1] if i + 1 < len(tokens) else ''
@@ -3792,10 +3800,14 @@ try:
     if len(raw) > LIMIT:
         raise ValueError("Diff baseline exceeds 10 MiB.")
     obj = json.loads(raw.decode("utf-8"))
+    schema_version = obj.get("schema_version") if isinstance(obj, dict) else None
+    summary = obj.get("summary") if isinstance(obj, dict) else None
+    score = summary.get("score") if isinstance(summary, dict) else None
+    score_value = score.get("value") if isinstance(score, dict) else None
     if (not isinstance(obj, dict)
-            or obj.get("schema_version") != 1
+            or isinstance(schema_version, bool) or schema_version != 1
             or not isinstance(obj.get("findings"), list)
-            or not isinstance(obj.get("summary", {}).get("score", {}).get("value"), int)):
+            or not isinstance(score_value, int) or isinstance(score_value, bool)):
         raise ValueError("Diff baseline is not a valid iscooked schema_version 1 JSON report.")
 except (OSError, ValueError, UnicodeDecodeError, TypeError) as exc:
     print(f"Invalid --diff file: {exc}", file=sys.stderr)
@@ -3840,7 +3852,9 @@ for item in prev.get("findings", []):
     st = str(item.get("status", ""))
     if st not in PROBLEM_STATES:
         continue
-    chk = item.get("check", {})
+    chk = item.get("check")
+    if not isinstance(chk, dict):
+        chk = {}
     cid = clean(chk.get("id", ""))
     title = clean(chk.get("title", ""))
     msg = clean(item.get("message", ""))

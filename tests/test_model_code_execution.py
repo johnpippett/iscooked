@@ -21,6 +21,17 @@ def test_enabled(flag):
     assert 'secret/model' not in r.stdout_plain
 
 
+@pytest.mark.parametrize('cmd', [
+    'vllm serve --trust-remote-code meta-llama/Llama-3-8B',
+    'vllm serve meta-llama/Llama-3-8B --trust-remote-code -tp 2',
+])
+def test_trust_remote_code_does_not_consume_positional_or_short_flag(cmd):
+    r = scan(cmd)
+    assert r.returncode == 0
+    assert 'allows remote model code' in r.stdout_plain
+    assert 'SCORE=4' in r.stdout_plain
+
+
 @pytest.mark.parametrize('flag', ['--trust-remote-code=false', '--trust-remote-code False', '--trust-remote-code=0', '--no-trust-remote-code'])
 def test_explicit_disabled_is_not_runtime_safety_proof(flag):
     r = scan('vllm serve model ' + flag)

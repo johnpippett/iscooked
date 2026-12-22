@@ -212,3 +212,52 @@ def test_print_diff_text_does_not_interpret_backslash_escapes():
     assert "\x1b" not in result.stdout
     assert r"\e[31mRED\e[0m \cTRUNCATED" in result.stdout
     assert "+ SPOOFED_DIFF_LINE" not in result.stdout
+
+
+@pytest.mark.parametrize("payload", [
+    {"schema_version": 1, "findings": [], "summary": None},
+    {"schema_version": 1, "findings": [], "summary": {"score": None}},
+    {"schema_version": True, "findings": [], "summary": {"score": {"value": 0}}},
+    {"schema_version": 1, "findings": [], "summary": {"score": {"value": True}}},
+])
+def test_validate_diff_file_rejects_null_and_bool_fields_cleanly(tmp_path, payload):
+    diff_path = tmp_path / "bad.json"
+    diff_path.write_text(json.dumps(payload), encoding="utf-8")
+    result = source_and_run(f"validate_diff_file {json.dumps(str(diff_path))}")
+    assert result.returncode == 2
+    assert "Invalid --diff file:" in result.stderr
+    assert "Traceback" not in result.stderr
+
+
+def test_compute_diff_json_handles_null_check_object(tmp_path):
+    diff_path = tmp_path / "prev.json"
+    diff_path.write_text(json.dumps({
+        "schema_version": 1,
+        "findings": [{"check": None, "status": "critical", "message": "old issue"}],
+        "summary": {"score": {"value": 10}},
+    }), encoding="utf-8")
+    result = source_and_run(
+        f"DIFF_FILE={json.dumps(str(diff_path))}; SCORE=0; TOTAL_CHECKS=0; compute_diff_json"
+    )
+    assert result.returncode == 0, result.stderr
+    data = json.loads(result.stdout)
+    assert data["resolved_count"] == 1
+
+
+def test_check_sensitive_files_opt_srv_does_not_use_gnu_readable_on_macos(tmp_path):
+    if not (Path("/opt").is_dir() or Path("/srv").is_dir()):
+        pytest.skip("neither /opt nor /srv exists on this host")
+    log = tmp_path / "find_args.log"
+    home = tmp_path / "home"
+    home.mkdir()
+    mock_find = f'printf "%s\\n" "$*" >> "{log}"; case "$*" in *-readable*) echo "find: -readable: unknown primary" >&2; exit 1 ;; esac; exit 0'
+    result = source_and_run(
+        "OS_TYPE=macos; check_sensitive_files",
+        mocks={"find": mock_find},
+        env_vars={"HOME": str(home)},
+    )
+    assert result.returncode == 0, result.stderr
+    assert log.exists(), "expected find to be called for /opt or /srv"
+    logged = log.read_text(encoding="utf-8")
+    assert "-readable" not in logged
+    assert "/opt" in logged or "/srv" in logged
