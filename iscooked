@@ -10,7 +10,7 @@ set -euo pipefail
 PATH='/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'
 export PATH
 
-VERSION="1.4.1"
+VERSION="1.4.2"
 
 # ─── Colors & Formatting ───────────────────────────────────────────────────────
 
