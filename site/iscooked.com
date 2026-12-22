@@ -2167,7 +2167,9 @@ def check_openclaw():
             host = gateway.get('customBindHost')
             if not isinstance(host, str):
                 raise ValueError()
-            exposed = not ipaddress.IPv4Address(host).is_loopback
+            addr = ipaddress.ip_address(host)
+            mapped = addr.ipv4_mapped if addr.version == 6 else None
+            exposed = not (mapped or addr).is_loopback
         if bind in ('auto', 'tailnet') and auth_mode == 'none':
             emit('unknown', 'OpenClaw: bind requires runtime resolution; exposure with disabled auth cannot be determined',
                  'Bind gateway to loopback or enable token/password auth; see https://iscooked.com/unknowns#configuration')
@@ -2222,9 +2224,13 @@ def check_openclaw():
         capability = capability and not matches(deny)
         permissive_exec = exec_mode == 'full' or (exec_mode is None and security == 'full' and ask == 'off')
         host_exec = host == 'gateway' or (host in (None, 'auto') and sandbox_mode == 'off')
-        if open_ingress and capability and permissive_exec and host_exec and sandbox_mode == 'off':
-            emit('cooked', 'OpenClaw: open DM ingress combines with configured unrestricted host exec and disabled sandbox; host approvals and runtime enforcement remain unverified',
-                 'Enable sandbox mode, restrict DM allowFrom/dmPolicy, and require exec approvals')
+        if open_ingress and capability and permissive_exec and host_exec:
+            if sandbox_mode == 'off':
+                emit('cooked', 'OpenClaw: open DM ingress combines with configured unrestricted host exec and disabled sandbox; host approvals and runtime enforcement remain unverified',
+                     'Enable sandbox mode, restrict DM allowFrom/dmPolicy, and require exec approvals')
+            else:
+                emit('cooked', 'OpenClaw: open DM ingress combines with configured unrestricted host exec on the gateway host; host approvals and runtime enforcement remain unverified',
+                     'Run exec in a sandbox, restrict DM allowFrom/dmPolicy, and require exec approvals')
             oc_emitted = True
         elif permissive_exec or sandbox_mode == 'off':
             emit('warming', 'OpenClaw: explicit permissive exec or disabled sandbox setting; review request access and host approval policy',
