@@ -471,15 +471,36 @@ get_listen_host() {
     printf '%s\n' "$host"
 }
 
-is_all_interface_host() {
+normalize_listen_host() {
     local host="${1#[}"
     host="${host%]}"
+    if [[ "$host" == *:* ]] && command_exists python3; then
+        local mapped
+        if mapped=$(python3 -I -B -S -c 'import ipaddress, sys
+try:
+    addr = ipaddress.ip_address(sys.argv[1])
+    print(addr.ipv4_mapped if addr.version == 6 and addr.ipv4_mapped else addr)
+except ValueError:
+    print(sys.argv[1])' "$host" 2>/dev/null); then
+            host="$mapped"
+        fi
+    else
+        case "$host" in
+            ::[fF][fF][fF][fF]:*.*) host="${host#::[fF][fF][fF][fF]:}" ;;
+        esac
+    fi
+    printf '%s\n' "$host"
+}
+
+is_all_interface_host() {
+    local host
+    host=$(normalize_listen_host "$1")
     [[ "$host" == "0.0.0.0" || "$host" == "*" || "$host" == "::" ]]
 }
 
 is_loopback_host() {
-    local host="${1#[}"
-    host="${host%]}"
+    local host
+    host=$(normalize_listen_host "$1")
     [[ "$host" == "localhost" || "$host" == 127.* || "$host" == "::1" ]]
 }
 
@@ -747,8 +768,8 @@ check_api_auth() {
                     *'"vllm"'*|*'/vllm '*) identity="vLLM" ;;
                 esac
             fi
-            target="$host"
-            case "$host" in
+            target=$(normalize_listen_host "$host")
+            case "$target" in
                 '0.0.0.0'|'*') target="127.0.0.1" ;;
                 '::') target="::1" ;;
             esac
@@ -1209,7 +1230,9 @@ for line in listeners.splitlines():
 def metadata(ip, port):
     # Wildcards probe the corresponding loopback family. Other destinations must
     # be literal addresses obtained from the local listening-socket inventory.
-    target = ipaddress.ip_address('::1' if ip.version == 6 else '127.0.0.1') if ip.is_unspecified else ip
+    mapped = ip.ipv4_mapped if ip.version == 6 else None
+    effective = mapped or ip
+    target = ipaddress.ip_address('::1' if effective.version == 6 else '127.0.0.1') if effective.is_unspecified else effective
     host = '[' + str(target) + ']' if target.version == 6 else str(target)
     url = 'http://' + host + ':' + str(port) + '/json/version'
     try:
