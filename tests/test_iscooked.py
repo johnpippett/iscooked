@@ -598,6 +598,58 @@ echo "Mock nvidia-smi"
         )
         assert "NVIDIA management service has network-exposed ports" not in result.stdout_plain
 
+    def test_nvidia_loopback_listener_not_flagged_as_exposed(self):
+        mock_ss = 'echo \'LISTEN 0 128 127.0.0.1:5555 0.0.0.0:* users:(("nv-hostengine",pid=1,fd=3))\''
+        result = source_and_run(
+            "get_file_perms() { echo 660; }; check_gpu_exposure; echo SCORE=$SCORE",
+            mocks={"ss": mock_ss, "nvidia-smi": "echo mock", "uname": "echo Linux"},
+        )
+        assert "network-exposed" not in result.stdout_plain
+        assert "NVIDIA GPU detected, no management ports exposed" in result.stdout_plain
+        assert "SCORE=0" in result.stdout_plain
+
+    def test_nvidia_ss_failure_falls_back_to_netstat(self):
+        mock_netstat = 'echo \'tcp 0 0 0.0.0.0:5555 0.0.0.0:* LISTEN 1/nv-hostengine\''
+        result = source_and_run(
+            "get_file_perms() { echo 660; }; check_gpu_exposure; echo SCORE=$SCORE",
+            mocks={"ss": "exit 1", "netstat": mock_netstat, "nvidia-smi": "echo mock", "uname": "echo Linux"},
+        )
+        assert "network-exposed" in result.stdout_plain
+        assert "SCORE=4" in result.stdout_plain
+
+    def test_render_device_safe_and_mode_662_flagged(self):
+        if not os.path.exists("/dev/dri/renderD128"):
+            pytest.skip("/dev/dri/renderD128 is not present on this host")
+        result = source_and_run(
+            "OS_TYPE=linux; get_file_perms() { echo 660; }; run_check check_gpu_exposure",
+            function_mocks={"command_exists": '[[ "$1" != nvidia-smi ]]'},
+        )
+        assert "restrictive permissions (mode 660)" in result.stdout_plain
+        assert "No result was reported" not in result.stdout_plain
+
+        result_662 = source_and_run(
+            "OS_TYPE=linux; get_file_perms() { echo 662; }; run_check check_gpu_exposure",
+            function_mocks={"command_exists": '[[ "$1" != nvidia-smi ]]'},
+        )
+        assert "world-accessible (mode 662)" in result_662.stdout_plain
+
+    def test_firewall_systemctl_fallback_skips_directly_verified_inactive_backend(self):
+        result = source_and_run(
+            "OS_TYPE=linux; check_firewall; echo SCORE=$SCORE",
+            mocks={
+                "ufw": "exit 1",
+                "firewall-cmd": "exit 252",
+                "iptables": "exit 1",
+                "nft": "exit 0",
+                "systemctl": '[[ "$1" == is-active && "$3" == nftables ]] && exit 0; exit 3',
+            },
+            function_mocks={
+                "command_exists": '[[ "$1" =~ ^(ufw|nft|systemctl)$ ]]',
+            },
+            env_vars={"ISCOOKED_TEST_UFW_CONF": "/nonexistent/ufw.conf"},
+        )
+        assert "nftables service is active" not in result.stdout_plain
+
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Bug 10: Specific non-loopback listeners misreported as localhost

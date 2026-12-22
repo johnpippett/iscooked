@@ -1294,7 +1294,8 @@ check_gpu_exposure() {
                 nvidia_listener_state="ok"
                 nvidia_listen=$(printf '%s\n' "$nvidia_socket_output" | grep -iE "nvidia|nv-host" | grep -vi "nvidia-settings" || true)
             fi
-        elif command_exists netstat; then
+        fi
+        if [[ "$nvidia_listener_state" != "ok" ]] && command_exists netstat; then
             nvidia_listener_state="error"
             if [[ "$OS_TYPE" == "macos" ]]; then
                 if nvidia_socket_output=$(netstat -an -ptcp 2>/dev/null); then
@@ -1307,6 +1308,24 @@ check_gpu_exposure() {
                     nvidia_listen=$(printf '%s\n' "$nvidia_socket_output" | grep -iE "nvidia|nv-host" | grep -vi "nvidia-settings" || true)
                 fi
             fi
+        fi
+
+        if [[ -n "$nvidia_listen" ]]; then
+            local exposed_nvidia="" nv_line nv_local nv_host
+            while IFS= read -r nv_line; do
+                [[ -n "$nv_line" ]] || continue
+                nv_local=$(printf '%s\n' "$nv_line" | awk '{print $4}')
+                if [[ "$OS_TYPE" == "macos" ]]; then
+                    nv_host="${nv_local%.*}"
+                else
+                    nv_host="${nv_local%:*}"
+                fi
+                if [[ -n "$nv_host" && "$nv_host" != "$nv_local" ]] && is_loopback_host "$nv_host"; then
+                    continue
+                fi
+                exposed_nvidia="${exposed_nvidia}${nv_line}"$'\n'
+            done <<< "$nvidia_listen"
+            nvidia_listen="$exposed_nvidia"
         fi
 
         if [[ "$nvidia_listener_state" == "error" ]]; then
@@ -1326,7 +1345,7 @@ check_gpu_exposure() {
                 result_unknown "/dev/nvidia0 permission inspection failed" "Run ls -ld /dev/nvidia0; see https://iscooked.com/unknowns#files"
             elif [[ ! "$nv_perms" =~ ^[0-7]+$ ]]; then
                 result_unknown "/dev/nvidia0 returned an invalid permission value" "Run ls -ld /dev/nvidia0; see https://iscooked.com/unknowns#files"
-            elif [[ "${nv_perms: -1}" -ge 6 ]]; then
+            elif (( (8#$nv_perms & 6) != 0 )); then
                 result_warming "/dev/nvidia0 is accessible to all users (mode ${nv_perms})" "Restrict /dev/nvidia0 to the video/render group (chmod 660)"
             else
                 result_safe "/dev/nvidia0 has restrictive permissions (mode ${nv_perms})"
@@ -1343,8 +1362,10 @@ check_gpu_exposure() {
                 result_unknown "/dev/dri/renderD128 permission inspection failed" "Run ls -ld /dev/dri/renderD128; see https://iscooked.com/unknowns#files"
             elif [[ ! "$render_perms" =~ ^[0-7]+$ ]]; then
                 result_unknown "/dev/dri/renderD128 returned an invalid permission value" "Run ls -ld /dev/dri/renderD128; see https://iscooked.com/unknowns#files"
-            elif [[ "${render_perms: -1}" -ge 6 ]]; then
+            elif (( (8#$render_perms & 6) != 0 )); then
                 result_warming "/dev/dri/renderD128 is world-accessible (mode ${render_perms})" "Restrict /dev/dri/renderD128 to the render group (chmod 660)"
+            else
+                result_safe "/dev/dri/renderD128 has restrictive permissions (mode ${render_perms})"
             fi
         fi
     fi
@@ -2587,7 +2608,7 @@ check_firewall() {
     # A missing host firewall matters most when an AI service is reachable
     # beyond localhost. Backend states are gathered first, then reported as one
     # result whose severity follows that exposure.
-    local has_firewall=false ufw_failed=false
+    local has_firewall=false ufw_failed=false firewalld_failed=false iptables_failed=false nft_failed=false
     local inactive=() failed=()
 
     if [[ "$OS_TYPE" == macos ]]; then
@@ -2658,6 +2679,7 @@ check_firewall() {
                     inactive+=("firewalld is installed but INACTIVE")
                 else
                     failed+=("firewalld status inspection failed (exit ${firewalld_rc})")
+                    firewalld_failed=true
                 fi
             fi
         fi
@@ -2676,6 +2698,7 @@ check_firewall() {
                 fi
             else
                 failed+=("iptables ruleset inspection failed")
+                iptables_failed=true
             fi
         fi
 
@@ -2697,6 +2720,7 @@ check_firewall() {
                 fi
             else
                 failed+=("nftables ruleset inspection failed")
+                nft_failed=true
             fi
         fi
     fi
@@ -2715,13 +2739,13 @@ check_firewall() {
             return
         fi
         if command_exists systemctl; then
-            if systemctl is-active --quiet firewalld 2>/dev/null; then
+            if [[ "$firewalld_failed" == "true" ]] && systemctl is-active --quiet firewalld 2>/dev/null; then
                 result_safe "firewalld service is active"
                 return
-            elif systemctl is-active --quiet nftables 2>/dev/null; then
+            elif [[ "$nft_failed" == "true" ]] && systemctl is-active --quiet nftables 2>/dev/null; then
                 result_safe "nftables service is active"
                 return
-            elif systemctl is-active --quiet iptables 2>/dev/null; then
+            elif [[ "$iptables_failed" == "true" ]] && systemctl is-active --quiet iptables 2>/dev/null; then
                 result_safe "iptables service is active"
                 return
             fi
