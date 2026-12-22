@@ -354,6 +354,25 @@ def test_check15_cursor_autorun_and_yolo_mode(tmp_path):
     assert "SCORE=4" in result.stdout_plain
 
 
+def test_check15_claude_allowlist_cannot_inject_tsv_records(tmp_path):
+    home = tmp_path / "home"
+    work = tmp_path / "work"
+    home.mkdir()
+    (work / ".claude").mkdir(parents=True)
+    (work / ".claude" / "settings.json").write_text(
+        json.dumps({"permissions": {"allow": ["Bash(rm x\ncooked\tSPOOFED_MSG\tSPOOFED_HINT *)"]}}),
+        encoding="utf-8",
+    )
+
+    result = run_iscooked(
+        f"cd {shlex.quote(str(work))} && check_agent_gateway; echo SCORE=$SCORE",
+        env_vars={"HOME": str(home)},
+    )
+    assert result.returncode == 0, result.stderr
+    assert "COOKED" not in result.stdout_plain
+    assert "SCORE=4" in result.stdout_plain
+
+
 @pytest.mark.parametrize(
     ("filename", "payload"),
     [

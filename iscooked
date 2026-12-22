@@ -1551,7 +1551,8 @@ def parse_toml(raw_bytes):
 
 
 def emit(level, message, hint=''):
-    print(level + '\t' + message + '\t' + hint)
+    clean = lambda v: re.sub(r'[\t\r\n]+', ' ', str(v))
+    print('\t'.join((clean(level), clean(message), clean(hint))))
 
 
 def traversable(parents, gid=None):
@@ -1999,7 +2000,8 @@ any_found = False
 
 
 def emit(level, message, hint=''):
-    print(level + '\t' + message + '\t' + hint)
+    clean = lambda v: re.sub(r'[\t\r\n]+', ' ', str(v))
+    print('\t'.join((clean(level), clean(message), clean(hint))))
 
 
 def strip_jsonc(text):
@@ -3797,18 +3799,20 @@ print(json.dumps({
 print_diff_text() {
     [[ -n "$DIFF_JSON" ]] || return 0
     local tag body
-    echo -e "  ${WHITE}${BOLD}DIFF VS PREVIOUS SCAN${RESET}"
+    printf '  %b%bDIFF VS PREVIOUS SCAN%b\n' "${WHITE}" "${BOLD}" "${RESET}"
     while IFS=$'\t' read -r tag body; do
         case "$tag" in
-            score) echo -e "  ${DIM}${body}${RESET}" ;;
-            resolved_hdr) echo -e "  ${GREEN}${BOLD}${body}${RESET}" ;;
-            resolved) echo -e "    ${GREEN}- ${body}${RESET}" ;;
-            new_hdr) echo -e "  ${RED}${BOLD}${body}${RESET}" ;;
-            new) echo -e "    ${RED}+ ${body}${RESET}" ;;
-            none) echo -e "    ${DIM}${body}${RESET}" ;;
+            score) printf '  %b%s%b\n' "${DIM}" "$body" "${RESET}" ;;
+            resolved_hdr) printf '  %b%b%s%b\n' "${GREEN}" "${BOLD}" "$body" "${RESET}" ;;
+            resolved) printf '    %b- %s%b\n' "${GREEN}" "$body" "${RESET}" ;;
+            new_hdr) printf '  %b%b%s%b\n' "${RED}" "${BOLD}" "$body" "${RESET}" ;;
+            new) printf '    %b+ %s%b\n' "${RED}" "$body" "${RESET}" ;;
+            none) printf '    %b%s%b\n' "${DIM}" "$body" "${RESET}" ;;
         esac
     done < <(printf '%s' "$DIFF_JSON" | python3 -I -B -S -c '
-import json, sys
+import json, re, sys
+def clean(v):
+    return re.sub(r"[\t\r\n]+", " ", str(v))
 d = json.load(sys.stdin)
 prev_s = d["previous_score"]
 curr_s = d["current_score"]
@@ -3820,18 +3824,18 @@ print(f"score\tScore change: {sign}{delta} points ({prev_s}% -> {curr_s}%)")
 print(f"resolved_hdr\tResolved ({res_count}):")
 if d["resolved"]:
     for item in d["resolved"]:
-        cid = item["check"]["id"]
-        st = item["status"]
-        msg = item["message"]
+        cid = clean(item["check"]["id"])
+        st = clean(item["status"])
+        msg = clean(item["message"])
         print(f"resolved\t[{cid}] {st}: {msg}")
 else:
     print("none\t(none)")
 print(f"new_hdr\tNew ({new_count}):")
 if d["new"]:
     for item in d["new"]:
-        cid = item["check"]["id"]
-        st = item["status"]
-        msg = item["message"]
+        cid = clean(item["check"]["id"])
+        st = clean(item["status"])
+        msg = clean(item["message"])
         print(f"new\t[{cid}] {st}: {msg}")
 else:
     print("none\t(none)")

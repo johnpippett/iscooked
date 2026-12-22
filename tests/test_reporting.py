@@ -188,3 +188,27 @@ def test_empty_scan_has_valid_json_with_no_protection_claim():
     assert data["findings"] == []
     assert data["summary"]["status"] == "inconclusive"
     assert data["summary"]["counts"]["total"] == 0
+
+
+def test_print_diff_text_does_not_interpret_backslash_escapes():
+    diff_json = json.dumps({
+        "previous_score": 0,
+        "current_score": 4,
+        "score_delta": 4,
+        "resolved_count": 0,
+        "new_count": 1,
+        "resolved": [],
+        "new": [
+            {
+                "check": {"id": "15", "title": "Agents"},
+                "status": "warning",
+                "message": "bad \\e[31mRED\\e[0m \\cTRUNCATED\nnew\tSPOOFED_DIFF_LINE",
+            }
+        ],
+    })
+    import shlex
+    result = source_and_run(f"NO_COLOR=1; configure_output; DIFF_JSON={shlex.quote(diff_json)}; print_diff_text")
+    assert result.returncode == 0, result.stderr
+    assert "\x1b" not in result.stdout
+    assert r"\e[31mRED\e[0m \cTRUNCATED" in result.stdout
+    assert "+ SPOOFED_DIFF_LINE" not in result.stdout
