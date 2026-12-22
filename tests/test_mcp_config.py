@@ -150,6 +150,20 @@ def test_config_without_servers_passes(tmp_path):
     assert 'SCORE=0' in out
 
 
+def test_malformed_ipv6_url_does_not_abort_mcp_inspection(tmp_path):
+    config = {
+        'mcpServers': {
+            'bad': {'url': 'http://[invalid'},
+            'broad': {'command': 'mcp-server-filesystem', 'args': ['/']},
+        }
+    }
+    out = run_check(tmp_path, config)
+    assert 'parser failed' not in out
+    assert 'malformed MCP server URL' in out
+    assert 'filesystem root' in out
+    assert 'SCORE=4' in out
+
+
 def test_symlinked_home_still_flags_home_and_sensitive_grants(tmp_path):
     real_home = tmp_path / 'real_home'
     real_home.mkdir()

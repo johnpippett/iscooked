@@ -158,6 +158,29 @@ def test_runtime_dependent_or_unsupported_policy_unknown(tmp_path, config):
     assert 'UNKNOWN' in out and 'COOKED' not in out
 
 
+def test_host_gateway_with_sandbox_all_is_still_critical(tmp_path):
+    config = powerful()
+    config['agents']['defaults']['sandbox']['mode'] = 'all'
+    config['tools']['exec']['host'] = 'gateway'
+    out = run_check(tmp_path, config)
+    assert 'COOKED' in out and 'SCORE=10' in out
+
+
+@pytest.mark.parametrize('host,expected_cooked', [
+    ('::', True),
+    ('::ffff:0.0.0.0', True),
+    ('::1', False),
+    ('::ffff:127.0.0.1', False),
+])
+def test_custom_bind_host_supports_ipv6(tmp_path, host, expected_cooked):
+    out = run_check(tmp_path, {'gateway': {'bind': 'custom', 'customBindHost': host, 'auth': {'mode': 'none'}}})
+    assert 'UNKNOWN' not in out
+    if expected_cooked:
+        assert 'COOKED' in out and 'SCORE=10' in out
+    else:
+        assert 'COOKED' not in out and 'SCORE=0' in out
+
+
 @pytest.mark.parametrize('profile', ['minimal', 'messaging'])
 def test_additive_exec_grant_enables_critical_combination(tmp_path, profile):
     config = powerful()

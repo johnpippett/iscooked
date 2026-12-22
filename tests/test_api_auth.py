@@ -44,9 +44,35 @@ def test_unknown_service_never_confirmed_from_generic_success(body):
     assert 'SCORE=0' in r.stdout_plain
 
 
-@pytest.mark.parametrize('host', ['0.0.0.0', '192.168.1.40', '[::]'])
+@pytest.mark.parametrize('host', ['0.0.0.0', '192.168.1.40', '[::]', '[::ffff:0.0.0.0]'])
 def test_exposed_model_endpoint_scores_ten(host):
     r = probe(host=host)
+    assert 'non-loopback' in r.stdout_plain
+    assert 'SCORE=10' in r.stdout_plain
+
+
+def test_ipv4_mapped_loopback_scores_as_localhost():
+    r = probe(host='[::ffff:127.0.0.1]')
+    assert 'accessible without authentication on localhost' in r.stdout_plain
+    assert 'SCORE=4' in r.stdout_plain
+
+
+def test_ipv4_mapped_wildcard_deduplicates_with_ipv4_loopback(tmp_path):
+    logfile = tmp_path / 'calls'
+    lines = (
+        'LISTEN 0 128 [::ffff:0.0.0.0]:11434 *:* users:(("ollama",pid=12,fd=3))\n'
+        'LISTEN 0 128 127.0.0.1:11434 0.0.0.0:* users:(("ollama",pid=12,fd=3))\n'
+    )
+    curl = 'printf "%s\\n" "$*" >> "$AUTH_LOG"; printf \'{"models":[]}\\n200\''
+    r = source_and_run('check_api_auth; echo SCORE=$SCORE', mocks={
+        'curl': curl, 'ss': 'printf "%s" ' + shlex.quote(lines), 'uname': 'echo Linux',
+    }, env_vars={'AUTH_LOG': str(logfile)})
+    assert r.returncode == 0, r.stderr
+    logged = logfile.read_text()
+    calls_11434 = [c for c in logged.splitlines() if ':11434/' in c]
+    assert len(calls_11434) == 1
+    assert 'http://127.0.0.1:11434/api/tags' in calls_11434[0]
+    assert '::ffff:0.0.0.0' not in logged
     assert 'non-loopback' in r.stdout_plain
     assert 'SCORE=10' in r.stdout_plain
 
