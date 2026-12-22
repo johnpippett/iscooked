@@ -98,6 +98,41 @@ def test_root_user_group_stays_critical():
     assert 'SCORE=10' in result.stdout_plain
 
 
+def test_literal_home_mount_is_flagged():
+    result = docker_check('/home|/mnt/home|true|bind', user='1000')
+    assert 'sensitive host paths' in result.stdout_plain
+    assert 'SCORE=4' in result.stdout_plain
+
+
+def test_proxy_word_in_destination_does_not_downgrade_rootful_socket():
+    result = docker_check(
+        '/var/run/docker.sock|/tmp/proxy.sock|true|bind',
+        user='root',
+        host='unix:///var/run/docker.sock',
+        security='["name=seccomp,profile=builtin"]',
+    )
+    assert 'COOKED' in result.stdout_plain
+    assert 'daemon control risk' in result.stdout_plain
+    assert 'SCORE=10' in result.stdout_plain or 'SCORE=20' in result.stdout_plain
+
+
+def test_unrelated_stable_image_tag_is_not_matched_as_ai_container():
+    docker = '''
+case "$1" in
+ info) echo '["name=seccomp,profile=builtin"]' ;;
+ ps) echo "web nginx:stable-alpine" ;;
+ *) exit 88 ;;
+esac
+'''
+    result = source_and_run(
+        'check_docker_risks; printf "SCORE=%s\\n" "$SCORE"',
+        mocks={'docker': docker, 'uname': 'echo Linux'},
+    )
+    assert result.returncode == 0, result.stderr
+    assert 'No AI-related containers running' in result.stdout_plain
+    assert 'SCORE=0' in result.stdout_plain
+
+
 def test_known_rootful_socket_in_root_container_is_critical():
     result = docker_check('/custom/daemon.sock|/engine|true|bind', user='0:1000', host='unix:///custom/daemon.sock')
     assert 'rootful Docker daemon socket' in result.stdout_plain

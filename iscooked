@@ -856,7 +856,7 @@ ${brew_prefix}/var/ollama/models"
 
             # Check if world-writable
             local world_writable_count
-            if ! world_writable_count=$(find "$dir" -maxdepth 2 -perm -o+w 2>/dev/null | wc -l); then
+            if ! world_writable_count=$(find "$dir" -maxdepth 2 ! -type l -perm -o+w 2>/dev/null | wc -l); then
                 result_unknown "Model directory ${dir} world-write inspection incomplete" "Inspect directory permissions with ls -ld \"${dir}\"; see https://iscooked.com/unknowns#files"
             elif [[ "$world_writable_count" -gt 0 ]]; then
                 result_cooked "Files in ${dir} are world-writable!" "Remove world-write access: chmod -R o-w \"${dir}\""
@@ -930,7 +930,7 @@ except (ValueError, TypeError):
         result_unknown "Docker container inventory UNKNOWN (inspection incomplete)"
         return
     fi
-    ai_containers=$(printf '%s\n' "$inventory" | grep -iE 'ollama|llama|text-gen|webui|comfy|vllm|localai|stable|diffusion|lmstudio|open-webui|litellm' || true)
+    ai_containers=$(printf '%s\n' "$inventory" | grep -iE 'ollama|llama|text-gen|webui|comfy|vllm|localai|stable[-_]?diffusion|diffusion|lmstudio|open-webui|litellm' || true)
 
     if [[ -z "$ai_containers" ]]; then
         result_skip "No AI-related containers running"
@@ -1001,7 +1001,7 @@ except (ValueError, TypeError):
                 esac
             elif [[ "$source" == */docker.sock || "$destination" == */docker.sock || "$source" == *docker*.sock || "$destination" == *docker*.sock || ( "$daemon_endpoint" == unix://* && "$source" == "${daemon_endpoint#unix://}" ) ]]; then
                 local socket_note="effective daemon access could not be verified"
-                if [[ "$source" == *proxy* || "$destination" == *proxy* ]]; then
+                if [[ "$source" == *proxy* ]]; then
                     socket_note+="; possible socket proxy, restrictions unverified"
                 elif [[ "$daemon_endpoint" == "unix://${source}" && "$daemon_mode" == rootless ]]; then
                     socket_note+="; rootless daemon confirmed by security options"
@@ -1013,14 +1013,14 @@ except (ValueError, TypeError):
                 if [[ "$rw" == false ]]; then
                     socket_note+="; read-only mount does not restrict Docker API operations"
                 fi
-                if [[ "$daemon_endpoint" == "unix://${source}" && "$daemon_mode" == rootful && ( -z "$configured_user" || "$configured_user" == 0 || "$configured_user" == root ) && ( -z "$userns_mode" || "$userns_mode" == host ) && "$source" != *proxy* && "$destination" != *proxy* ]]; then
+                if [[ "$daemon_endpoint" == "unix://${source}" && "$daemon_mode" == rootful && ( -z "$configured_user" || "$configured_user" == 0 || "$configured_user" == root ) && ( -z "$userns_mode" || "$userns_mode" == host ) && "$source" != *proxy* ]]; then
                     finding_level=4
                     finding_message="Container '${cname}' mounts a rootful Docker daemon socket '${source}' at '${destination}' as root without user namespace isolation; daemon control risk (socket mount mode does not restrict API operations)"
                 else
                     finding_level=3
                     finding_message="Container '${cname}' has a Docker socket mount '${source}' at '${destination}'; ${socket_note}"
                 fi
-            elif [[ "$source" == /etc || "$source" == /etc/* || "$source" == /root || "$source" == /root/* || "$source" == /home/*/* || "$source" =~ ^/home/[^/]+$ ]]; then
+            elif [[ "$source" == /etc || "$source" == /etc/* || "$source" == /root || "$source" == /root/* || "$source" == /home || "$source" == /home/* ]]; then
                 finding_level=2
                 finding_message="Container '${cname}' has sensitive host paths mounted ('${source}')"
             fi
