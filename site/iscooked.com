@@ -2328,9 +2328,11 @@ def check_claude_code():
             writable_script = False
             for cmd in hook_cmds:
                 try:
-                    exe = shlex.split(cmd)[0]
+                    parts = shlex.split(cmd)
+                    exe = parts[0] if parts else ''
                 except ValueError:
-                    exe = cmd.split()[0] if cmd.split() else ''
+                    parts = cmd.split()
+                    exe = parts[0] if parts else ''
                 if not exe:
                     continue
                 candidate = Path(os.path.expanduser(exe))
@@ -2416,7 +2418,7 @@ def check_codex():
         data = parse_toml(raw)
         if not isinstance(data, dict):
             raise ValueError()
-    except (ValueError, UnicodeDecodeError):
+    except (ValueError, UnicodeDecodeError, RecursionError):
         emit('unknown', 'Codex CLI: malformed config.toml',
              f'Validate TOML syntax in "{path}"; see https://iscooked.com/unknowns#configuration')
         return
