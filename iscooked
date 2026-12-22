@@ -1685,9 +1685,9 @@ def has_credentials(server):
                 if re.search(r'key|token|secret|password|credential|authorization', str(key), re.I) and value:
                     if isinstance(value, str):
                         v = value.strip()
-                        if ((v.startswith('${') and v.endswith('}'))
-                                or (v.startswith('{env:') and v.endswith('}'))
-                                or re.fullmatch(r'\$[A-Za-z_][A-Za-z0-9_]*', v)):
+                        if re.fullmatch(
+                                r'(?:(?:Bearer|Basic|Token)\s+)?(?:\$\{(?:(?:env|input):)?[A-Za-z_][A-Za-z0-9_.-]*\}|\{env:[A-Za-z_][A-Za-z0-9_.-]*\}|\$[A-Za-z_][A-Za-z0-9_]*)',
+                                v, re.I):
                             continue
                     return True
     return False
@@ -1818,9 +1818,24 @@ def inspect_server(server, label):
     grants = args if filesystem else []
     if executable in ('npx', 'bunx'):
         for i, arg in enumerate(args):
-            if re.fullmatch(r'@modelcontextprotocol/server-filesystem(?:@[^/\s]+)?', arg):
+            via_pkg_flag = arg.startswith('--package=') or (i > 0 and args[i - 1] in ('-p', '--package'))
+            candidate = arg.partition('=')[2] if arg.startswith('--package=') else arg
+            if re.fullmatch(r'@modelcontextprotocol/server-filesystem(?:@[^/\s]+)?', candidate):
                 filesystem = True
-                grants = args[i + 1:]
+                rest = args[i + 1:]
+                if via_pkg_flag:
+                    # Skip remaining flags, optional '--', and the invoked binary name.
+                    j = 0
+                    while j < len(rest) and rest[j].startswith('-'):
+                        if rest[j] == '--':
+                            j += 1
+                            break
+                        if rest[j] in ('-p', '--package'):
+                            j += 2
+                            continue
+                        j += 1
+                    rest = rest[j + 1:] if j < len(rest) else []
+                grants = rest
                 break
     if filesystem:
         broad = False
@@ -1856,14 +1871,24 @@ def inspect_server(server, label):
                      'Verify granted directory path exists; see https://iscooked.com/unknowns#configuration')
                 emitted = True
                 continue
-            if expanded == Path('/') or expanded == home or expanded in home.parents:
-                scope = 'entire home directory' if expanded == home else 'filesystem root or ancestor of home'
+            def safe_resolve(p):
+                try:
+                    return p.resolve()
+                except (OSError, RuntimeError):
+                    return p
+            home_resolved = safe_resolve(home)
+            sensitive_paths = {
+                safe_resolve(p)
+                for p in (home / '.ssh', home / '.aws', home / '.gnupg', home / '.config', Path('/etc'))
+            }
+            if expanded == Path('/') or expanded in (home, home_resolved) or expanded in home.parents or expanded in home_resolved.parents:
+                scope = 'entire home directory' if expanded in (home, home_resolved) else 'filesystem root or ancestor of home'
                 emit('warming', label + ': filesystem server grants access to ' + scope + '; narrow grants to required project directories',
                      'Narrow filesystem server grant to a specific project subdirectory')
                 emitted = True
                 broad = True
             elif any(expanded == sensitive or sensitive in expanded.parents
-                     for sensitive in (home / '.ssh', home / '.aws', home / '.gnupg', home / '.config', Path('/etc'))):
+                     for sensitive in sensitive_paths):
                 emit('warming', label + ': filesystem server grants a sensitive directory; narrow grants to required project directories',
                      'Remove sensitive directory (~/.ssh, ~/.aws, ~/.gnupg, ~/.config, /etc) from filesystem grants')
                 emitted = True
@@ -1871,7 +1896,15 @@ def inspect_server(server, label):
         if not broad and complete:
             emit('safe', label + ': no broad filesystem grants identified in literal arguments')
             emitted = True
-    if executable == 'mcp-server-shell' or (executable in ('npx', 'bunx') and 'mcp-server-shell' in args):
+    if executable == 'mcp-server-shell' or (
+        executable in ('npx', 'bunx') and any(
+            re.fullmatch(
+                r'mcp-server-shell(?:@[^/\s]+)?',
+                arg.partition('=')[2] if arg.startswith('--package=') else arg,
+            )
+            for arg in args
+        )
+    ):
         emit('warming', label + ': known shell server configured; review command restrictions and run with minimal privileges',
              'Ensure mcp-server-shell uses a command allowlist and minimal privileges')
         emitted = True
