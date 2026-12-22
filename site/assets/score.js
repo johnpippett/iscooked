@@ -14,7 +14,7 @@
     const total = c + w + u + p + s;
     const raw =
       rawScore == null ? c * POINTS.critical + w * POINTS.warning + u * POINTS.unknown : rawScore;
-    const score = Math.min(raw, 100);
+    const score = Math.min(Math.max(Number.isFinite(raw) ? raw : 0, 0), 100);
 
     let level;
     if (score >= 70) level = "cooked";
