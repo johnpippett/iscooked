@@ -554,6 +554,21 @@ class TestModelPermissions:
         assert "world-readable" in result.stdout_plain.lower()
         assert "inspection incomplete" not in result.stdout_plain.lower()
 
+    def test_symlink_in_model_dir_not_flagged_world_writable(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            model_dir = os.path.join(tmpdir, ".cache", "huggingface", "hub")
+            os.makedirs(model_dir, mode=0o700)
+            target = os.path.join(tmpdir, "private.bin")
+            with open(target, "w") as f:
+                f.write("data")
+            os.chmod(target, 0o600)
+            os.symlink(target, os.path.join(model_dir, "link.bin"))
+            result = source_and_run(
+                "check_model_permissions",
+                env_vars={"HOME": tmpdir},
+            )
+        assert "world-writable" not in result.stdout_plain.lower()
+
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Finding 4: untrusted output must not be interpreted as terminal controls
